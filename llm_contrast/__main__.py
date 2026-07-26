@@ -8,7 +8,13 @@ def detect(
     answer: str = typer.Option(..., help="The LLM answer to evaluate."),
 ):
     """Detect hallucination risk in a given question/answer pair."""
-    raise NotImplementedError("detect command coming in M2")
+    import asyncio
+    from llm_contrast.sampler import sample
+
+    result = asyncio.run(sample(question=question, answer=answer))
+    typer.echo(f"baseline:    {result.baseline_completion[:120]}")
+    typer.echo(f"contrastive: {result.contrastive_completion[:120]}")
+    typer.echo("(scoring coming in M3)")
 
 def main():
     app()

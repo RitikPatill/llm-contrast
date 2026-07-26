@@ -10,9 +10,7 @@ Zero-reference hallucination detection for LLM outputs via contrastive sampling.
 
 `llm-contrast` detects hallucinations in LLM answers without needing a reference corpus or RAG pipeline. It re-queries the model with a context-stripped prompt to create a contrastive completion, then measures semantic divergence between the original answer, a baseline completion, and the contrastive completion. The result is a `hallucination_risk` score in [0, 1].
 
-## Status — M1 (current)
-
-The repository scaffold is complete and installable.
+## Status — M2 (current)
 
 | Component | State |
 |---|---|
@@ -21,8 +19,10 @@ The repository scaffold is complete and installable.
 | `requirements.txt` | pinned |
 | `.env.example` | present |
 | MIT license | present |
-| CLI entry point (`python -m llm_contrast detect`) | stub — raises `NotImplementedError` |
-| Contrastive sampler, scorer, API server | M2 / M3 |
+| CLI entry point (`python -m llm_contrast detect`) | working (M2) |
+| Contrastive sampler (`llm_contrast/sampler.py`) | working (M2) |
+| Unit tests (`tests/test_sampler.py`) | 4 passing (M2) |
+| Scorer + `/detect` API endpoint | M3 |
 
 ## Quick start
 
@@ -30,13 +30,21 @@ The repository scaffold is complete and installable.
 pip install -e .
 ```
 
-The CLI parses arguments but detection is not yet implemented (M2):
+Copy `.env.example` to `.env` and fill in your API key, then run:
 
 ```bash
 python -m llm_contrast detect \
   --question "Who wrote Hamlet?" \
   --answer "Hamlet was written by William Shakespeare in 1603."
-# NotImplementedError: detect command coming in M2
+# baseline:    Shakespeare wrote Hamlet around 1600–1601. It is one of...
+# contrastive: Hamlet is a play written around the early 1600s...
+# (scoring coming in M3)
+```
+
+Run tests (no API keys needed):
+
+```bash
+pytest tests/
 ```
 
 Start the API server *(coming in M3)*:
@@ -53,10 +61,16 @@ uvicorn llm_contrast.app:app --reload
 
 The core idea is borrowed from Visual Contrastive Decoding (3D-VCD): pit a "noisy" decoding path against a normal one and use the divergence as a hallucination signal — transferred here to text LLMs with no GPU or training required.
 
-1. Re-query model with the same question → **baseline completion**
-2. Re-query with a context-stripped / perturbed prompt → **contrastive completion**
-3. Embed all three texts (original answer, baseline, contrastive)
-4. Compute cosine similarity matrix + entropy → `hallucination_risk` ∈ [0, 1]
+**Live (M2):**
+
+1. Re-query model with the original question → **baseline completion**
+2. Re-query with a perturbed prompt → **contrastive completion**
+   - Perturbation strips sentences containing named entities (capitalised words) and numbers, shuffles the remainder, and prepends "Briefly," — this degrades factual anchoring without losing topic context.
+3. Return a `SamplerResult(original_answer, baseline_completion, contrastive_completion)`
+
+**Planned (M3+):**
+
+4. Embed all three texts and compute cosine similarity matrix + entropy → `hallucination_risk` ∈ [0, 1]
 5. Optionally run a self-check chain-of-thought critique pass
 
 ## Configuration
@@ -72,7 +86,7 @@ Set these environment variables (copy `.env.example` to `.env`):
 ## Roadmap
 
 - [x] M1 — scaffold + readme
-- [ ] M2 — contrastive sampler (LLM backend abstraction + prompt perturbation)
+- [x] M2 — contrastive sampler (LLM backend abstraction + prompt perturbation)
 - [ ] M3 — scorer + `/detect` API endpoint
 - [ ] M4 — HTML demo page + JSON report export
 - [ ] M5 — CLI polish + README GIF + architecture diagram

@@ -7,3 +7,5 @@ numpy>=1.26.0
 sentence-transformers>=3.0.0  # optional: only needed for local embedding fallback
 typer[all]>=0.12.0
 python-dotenv>=1.0.0
+pytest>=8.2.0
+pytest-asyncio>=0.23.0
