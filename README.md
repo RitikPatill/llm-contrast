@@ -10,7 +10,7 @@ Zero-reference hallucination detection for LLM outputs via contrastive sampling.
 
 `llm-contrast` detects hallucinations in LLM answers without needing a reference corpus or RAG pipeline. It re-queries the model with a context-stripped prompt to create a contrastive completion, then measures semantic divergence between the original answer, a baseline completion, and the contrastive completion. The result is a `hallucination_risk` score in [0, 1].
 
-## Status — M3 (current)
+## Status — M4 (current)
 
 | Component | State |
 |---|---|
@@ -22,8 +22,8 @@ Zero-reference hallucination detection for LLM outputs via contrastive sampling.
 | CLI entry point (`python -m llm_contrast detect`) | working (M3, Rich output) |
 | Contrastive sampler (`llm_contrast/sampler.py`) | working (M2) |
 | Scorer (`llm_contrast/scorer.py`) | working (M3) |
-| Unit tests (`tests/test_sampler.py`, `tests/test_scorer.py`) | passing (M3) |
-| FastAPI `/detect` endpoint + HTML demo | M4 |
+| Unit tests (`tests/`) | passing (M4) |
+| FastAPI `/detect` endpoint + HTML demo (`llm_contrast/app.py`) | working (M4) |
 
 ## Quick start
 
@@ -58,11 +58,32 @@ Run tests (no API keys needed):
 pytest tests/
 ```
 
-Start the API server *(coming in M4)*:
+Start the API server:
 
 ```bash
 uvicorn llm_contrast.app:app --reload
+# Open http://localhost:8000 for the interactive HTML demo
+# POST http://localhost:8000/detect with {"question": "...", "answer": "..."}
+# GET  http://localhost:8000/docs for Swagger UI
+# GET  http://localhost:8000/health for health check
 ```
+
+Sample `/detect` response:
+
+```json
+{
+  "question": "Who wrote Hamlet?",
+  "answer": "Hamlet was written by William Shakespeare in 1603.",
+  "hallucination_risk": 0.188,
+  "sim_original_baseline": 0.923,
+  "sim_original_contrastive": 0.701,
+  "sim_baseline_contrastive": 0.812,
+  "embedding_backend": "openai",
+  "timestamp": "2024-01-01T00:00:00Z"
+}
+```
+
+The optional `backend` field on the request (`"backend": "openai"` or `"backend": "anthropic"`) overrides the `LLM_BACKEND` env var for that call.
 
 ## How it works
 
@@ -85,10 +106,14 @@ The core idea is borrowed from Visual Contrastive Decoding (3D-VCD): pit a "nois
    - Uses `text-embedding-3-small` if `OPENAI_API_KEY` is set; falls back to pure-Python TF unigram cosine (zero extra deps).
 5. JSON report written with `--output report.json`
 
-**Planned (M4+):**
+**Live (M4):**
 
-6. FastAPI `/detect` endpoint returning the same JSON shape
-7. Self-check chain-of-thought critique pass
+6. FastAPI `/detect` endpoint returning a JSON report: `hallucination_risk`, three pairwise cosine similarities (`sim_original_baseline`, `sim_original_contrastive`, `sim_baseline_contrastive`), `embedding_backend`, and `timestamp`
+7. Browser demo at `/` renders a colour-coded risk badge (green < 0.35 / yellow 0.35–0.65 / red > 0.65) and a three-panel similarity breakdown
+
+**Planned (M5+):**
+
+8. Self-check chain-of-thought critique pass
 
 ## Configuration
 
@@ -105,7 +130,7 @@ Set these environment variables (copy `.env.example` to `.env`):
 - [x] M1 — scaffold + readme
 - [x] M2 — contrastive sampler (LLM backend abstraction + prompt perturbation)
 - [x] M3 — scorer + Rich CLI output + JSON report export
-- [ ] M4 — FastAPI `/detect` endpoint + HTML demo page
+- [x] M4 — FastAPI `/detect` endpoint + HTML demo page
 - [ ] M5 — CLI polish + README GIF + architecture diagram
 
 ## License
