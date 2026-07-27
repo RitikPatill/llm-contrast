@@ -1,58 +1,33 @@
-# llm-contrast
+# LLM-Contrast: Hallucination Detector via Contrastive Sampling
 
-![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
-![CI](https://img.shields.io/badge/CI-coming_soon-lightgrey)
+> Detect LLM hallucinations in real-time by comparing contrastive completions and scoring factual consistency.
 
-Zero-reference hallucination detection for LLM outputs via contrastive sampling.
+![demo](demo/demo.gif)
 
-## What it does
+## What it is
 
-`llm-contrast` detects hallucinations in LLM answers without needing a reference corpus or RAG pipeline. It re-queries the model with a context-stripped prompt to create a contrastive completion, then measures semantic divergence between the original answer, a baseline completion, and the contrastive completion. The result is a `hallucination_risk` score in [0, 1].
+`llm-contrast` is a zero-reference hallucination detection tool for LLM outputs. Given a question and a candidate answer, it re-queries the model twice — once with the original prompt (baseline) and once with a context-stripped, perturbed version (contrastive) — then embeds all three texts and measures semantic divergence. The result is a `hallucination_risk` float in [0, 1].
 
-## Status — M4 (current)
+The approach transfers the core intuition from Visual Contrastive Decoding (3D-VCD) to text LLMs: pit a degraded decoding path against a normal one and use the divergence as a signal. No reference corpus, no RAG pipeline, no fine-tuning — only an API key.
 
-| Component | State |
-|---|---|
-| `llm_contrast/` Python package | present |
-| `setup.py` + `pip install -e .` | works |
-| `requirements.txt` | pinned |
-| `.env.example` | present |
-| MIT license | present |
-| CLI entry point (`python -m llm_contrast detect`) | working (M3, Rich output) |
-| Contrastive sampler (`llm_contrast/sampler.py`) | working (M2) |
-| Scorer (`llm_contrast/scorer.py`) | working (M3) |
-| Unit tests (`tests/`) | passing (M4) |
-| FastAPI `/detect` endpoint + HTML demo (`llm_contrast/app.py`) | working (M4) |
-
-## Quick start
+## Quickstart
 
 ```bash
+git clone https://github.com/RitikPatill/llm-contrast.git
+cd llm-contrast
 pip install -e .
+cp .env.example .env          # then fill in ANTHROPIC_API_KEY or OPENAI_API_KEY
 ```
 
-Copy `.env.example` to `.env` and fill in your API key, then run:
+Run a detection:
 
 ```bash
 python -m llm_contrast detect \
   --question "Who wrote Hamlet?" \
   --answer "Hamlet was written by William Shakespeare in 1603."
-# ╭─ llm-contrast result ──────────────────────────────────╮
-# │ sim original↔baseline:    0.923                        │
-# │ sim original↔contrastive: 0.701                        │
-# │ embedding backend:         openai                      │
-# │                                                        │
-# │ hallucination_risk:        0.188                       │
-# ╰────────────────────────────────────────────────────────╯
-
-# Write a JSON report:
-python -m llm_contrast detect \
-  --question "Who wrote Hamlet?" \
-  --answer "Hamlet was written by William Shakespeare in 1603." \
-  --output report.json
 ```
 
-Run tests (no API keys needed):
+Run tests (no API keys required):
 
 ```bash
 pytest tests/
@@ -62,77 +37,95 @@ Start the API server:
 
 ```bash
 uvicorn llm_contrast.app:app --reload
-# Open http://localhost:8000 for the interactive HTML demo
-# POST http://localhost:8000/detect with {"question": "...", "answer": "..."}
-# GET  http://localhost:8000/docs for Swagger UI
-# GET  http://localhost:8000/health for health check
+# http://localhost:8000        — interactive HTML demo
+# http://localhost:8000/docs  — Swagger UI
 ```
 
-Sample `/detect` response:
+## Usage
 
-```json
-{
-  "question": "Who wrote Hamlet?",
-  "answer": "Hamlet was written by William Shakespeare in 1603.",
-  "hallucination_risk": 0.188,
-  "sim_original_baseline": 0.923,
-  "sim_original_contrastive": 0.701,
-  "sim_baseline_contrastive": 0.812,
-  "embedding_backend": "openai",
-  "timestamp": "2024-01-01T00:00:00Z"
-}
+**CLI.** Pass `--question` and `--answer`. Add `--output report.json` to write a full JSON report. The Rich-formatted output shows pairwise similarity scores and the final risk value colour-coded by severity.
+
+**API.** POST a JSON body to `/detect`:
+
+```bash
+curl -s -X POST http://localhost:8000/detect \
+  -H "Content-Type: application/json" \
+  -d '{"question": "Who invented the telephone?", "answer": "Alexander Graham Bell patented the telephone in 1876."}' \
+  | python -m json.tool
 ```
 
-The optional `backend` field on the request (`"backend": "openai"` or `"backend": "anthropic"`) overrides the `LLM_BACKEND` env var for that call.
+Response includes `hallucination_risk`, three pairwise cosine similarities, `embedding_backend`, and a timestamp. Pass `"backend": "openai"` or `"backend": "anthropic"` to override the `LLM_BACKEND` env var per request.
 
-## How it works
+**Browser demo.** The `/` route serves an HTML form with a live risk badge (green < 0.35 / yellow 0.35–0.65 / red > 0.65) and a three-panel similarity breakdown — no JavaScript framework required.
+
+## Architecture
 
 ```
-[architecture diagram coming in M5]
+Question + Candidate Answer
+          |
+          +-----------------------------+
+          |                             |
+          v                             v
+ baseline_prompt               contrastive_prompt
+ "Answer concisely: {Q}"       "Briefly, {perturbed Q}"
+          |                             |
+          v                             v
+  LLM call (async)           LLM call (async)
+          |                             |
+          +-------------+---------------+
+                        |
+                        v
+             Embed all three texts
+         (OpenAI text-embedding-3-small
+          OR TF unigram cosine fallback)
+                        |
+                        v
+       Pairwise cosine similarity matrix
+       hallucination_risk = 1 - mean(sim_ob, sim_oc)
+                   clamped to [0, 1]
 ```
 
-The core idea is borrowed from Visual Contrastive Decoding (3D-VCD): pit a "noisy" decoding path against a normal one and use the divergence as a hallucination signal — transferred here to text LLMs with no GPU or training required.
+## Project structure
 
-**Live (M2):**
-
-1. Re-query model with the original question → **baseline completion**
-2. Re-query with a perturbed prompt → **contrastive completion**
-   - Perturbation strips sentences containing named entities (capitalised words) and numbers, shuffles the remainder, and prepends "Briefly," — this degrades factual anchoring without losing topic context.
-3. Return a `SamplerResult(original_answer, baseline_completion, contrastive_completion)`
-
-**Live (M3):**
-
-4. Embed all three texts and compute pairwise cosine similarity → `hallucination_risk = 1 − mean(sim_ob, sim_oc)` ∈ [0, 1]
-   - Uses `text-embedding-3-small` if `OPENAI_API_KEY` is set; falls back to pure-Python TF unigram cosine (zero extra deps).
-5. JSON report written with `--output report.json`
-
-**Live (M4):**
-
-6. FastAPI `/detect` endpoint returning a JSON report: `hallucination_risk`, three pairwise cosine similarities (`sim_original_baseline`, `sim_original_contrastive`, `sim_baseline_contrastive`), `embedding_backend`, and `timestamp`
-7. Browser demo at `/` renders a colour-coded risk badge (green < 0.35 / yellow 0.35–0.65 / red > 0.65) and a three-panel similarity breakdown
-
-**Planned (M5+):**
-
-8. Self-check chain-of-thought critique pass
+```
+llm_contrast/       core package: sampler, scorer, FastAPI app, CLI entry point
+tests/              unit tests for sampler, scorer, and API (no API keys needed)
+demo/               demo.gif and the VHS tape used to record it
+setup.py            installable package definition
+requirements.txt    pinned dependencies including dev/test extras
+.env.example        environment variable template
+```
 
 ## Configuration
 
-Set these environment variables (copy `.env.example` to `.env`):
-
-| Variable | Values | Description |
+| Variable | Required | Description |
 |---|---|---|
-| `LLM_BACKEND` | `anthropic` \| `openai` | Which LLM provider to use |
-| `ANTHROPIC_API_KEY` | string | API key for Anthropic Claude |
-| `OPENAI_API_KEY` | string | API key for OpenAI |
+| `LLM_BACKEND` | No (default: `anthropic`) | LLM provider: `anthropic` or `openai` |
+| `ANTHROPIC_API_KEY` | If backend=anthropic | Anthropic Claude API key |
+| `OPENAI_API_KEY` | If backend=openai or for embeddings | OpenAI API key; also enables `text-embedding-3-small` scoring |
+
+## Known limitations
+
+- **Score instability on short answers.** The unigram fallback embedder is sensitive to answer length. Use the OpenAI embedding backend for texts under ~10 words.
+- **Consistent hallucinations pass undetected.** Zero-reference by design means the tool cannot distinguish between a model that hallucinates the same wrong fact each time and one that is correct.
+- **Perturbation degrades gracefully on entity-free questions.** If a question contains no named entities or numbers, the perturbed prompt may be nearly identical to the original, collapsing `sim_oc` toward 1.
+- **Latency.** Each call fires two async LLM completions and one embedding request — expect 3–8 seconds end-to-end on standard API tiers.
 
 ## Roadmap
 
-- [x] M1 — scaffold + readme
-- [x] M2 — contrastive sampler (LLM backend abstraction + prompt perturbation)
-- [x] M3 — scorer + Rich CLI output + JSON report export
-- [x] M4 — FastAPI `/detect` endpoint + HTML demo page
-- [ ] M5 — CLI polish + README GIF + architecture diagram
+- [ ] Streaming `/detect` endpoint that flushes partial scores as each LLM call completes
+- [ ] Self-check chain-of-thought pass where the model critiques its own answer before scoring
+- [ ] Batch CLI mode to evaluate a JSONL file of Q&A pairs and produce aggregate statistics
+- [ ] Configurable perturbation strategies (entity masking, sentence shuffling, paraphrase)
+- [ ] OpenTelemetry trace export for latency profiling in production environments
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+
+Built autonomously by [autodev](https://github.com/RitikPatill/autodev),
+a multi-agent orchestrator I designed. Each commit in this repo was
+authored by me; the implementation work was performed by Sonnet under
+the orchestrator's control. Read the orchestrator's README to see how.
