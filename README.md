@@ -10,7 +10,7 @@ Zero-reference hallucination detection for LLM outputs via contrastive sampling.
 
 `llm-contrast` detects hallucinations in LLM answers without needing a reference corpus or RAG pipeline. It re-queries the model with a context-stripped prompt to create a contrastive completion, then measures semantic divergence between the original answer, a baseline completion, and the contrastive completion. The result is a `hallucination_risk` score in [0, 1].
 
-## Status — M2 (current)
+## Status — M3 (current)
 
 | Component | State |
 |---|---|
@@ -19,10 +19,11 @@ Zero-reference hallucination detection for LLM outputs via contrastive sampling.
 | `requirements.txt` | pinned |
 | `.env.example` | present |
 | MIT license | present |
-| CLI entry point (`python -m llm_contrast detect`) | working (M2) |
+| CLI entry point (`python -m llm_contrast detect`) | working (M3, Rich output) |
 | Contrastive sampler (`llm_contrast/sampler.py`) | working (M2) |
-| Unit tests (`tests/test_sampler.py`) | 4 passing (M2) |
-| Scorer + `/detect` API endpoint | M3 |
+| Scorer (`llm_contrast/scorer.py`) | working (M3) |
+| Unit tests (`tests/test_sampler.py`, `tests/test_scorer.py`) | passing (M3) |
+| FastAPI `/detect` endpoint + HTML demo | M4 |
 
 ## Quick start
 
@@ -36,9 +37,19 @@ Copy `.env.example` to `.env` and fill in your API key, then run:
 python -m llm_contrast detect \
   --question "Who wrote Hamlet?" \
   --answer "Hamlet was written by William Shakespeare in 1603."
-# baseline:    Shakespeare wrote Hamlet around 1600–1601. It is one of...
-# contrastive: Hamlet is a play written around the early 1600s...
-# (scoring coming in M3)
+# ╭─ llm-contrast result ──────────────────────────────────╮
+# │ sim original↔baseline:    0.923                        │
+# │ sim original↔contrastive: 0.701                        │
+# │ embedding backend:         openai                      │
+# │                                                        │
+# │ hallucination_risk:        0.188                       │
+# ╰────────────────────────────────────────────────────────╯
+
+# Write a JSON report:
+python -m llm_contrast detect \
+  --question "Who wrote Hamlet?" \
+  --answer "Hamlet was written by William Shakespeare in 1603." \
+  --output report.json
 ```
 
 Run tests (no API keys needed):
@@ -47,7 +58,7 @@ Run tests (no API keys needed):
 pytest tests/
 ```
 
-Start the API server *(coming in M3)*:
+Start the API server *(coming in M4)*:
 
 ```bash
 uvicorn llm_contrast.app:app --reload
@@ -68,10 +79,16 @@ The core idea is borrowed from Visual Contrastive Decoding (3D-VCD): pit a "nois
    - Perturbation strips sentences containing named entities (capitalised words) and numbers, shuffles the remainder, and prepends "Briefly," — this degrades factual anchoring without losing topic context.
 3. Return a `SamplerResult(original_answer, baseline_completion, contrastive_completion)`
 
-**Planned (M3+):**
+**Live (M3):**
 
-4. Embed all three texts and compute cosine similarity matrix + entropy → `hallucination_risk` ∈ [0, 1]
-5. Optionally run a self-check chain-of-thought critique pass
+4. Embed all three texts and compute pairwise cosine similarity → `hallucination_risk = 1 − mean(sim_ob, sim_oc)` ∈ [0, 1]
+   - Uses `text-embedding-3-small` if `OPENAI_API_KEY` is set; falls back to pure-Python TF unigram cosine (zero extra deps).
+5. JSON report written with `--output report.json`
+
+**Planned (M4+):**
+
+6. FastAPI `/detect` endpoint returning the same JSON shape
+7. Self-check chain-of-thought critique pass
 
 ## Configuration
 
@@ -87,8 +104,8 @@ Set these environment variables (copy `.env.example` to `.env`):
 
 - [x] M1 — scaffold + readme
 - [x] M2 — contrastive sampler (LLM backend abstraction + prompt perturbation)
-- [ ] M3 — scorer + `/detect` API endpoint
-- [ ] M4 — HTML demo page + JSON report export
+- [x] M3 — scorer + Rich CLI output + JSON report export
+- [ ] M4 — FastAPI `/detect` endpoint + HTML demo page
 - [ ] M5 — CLI polish + README GIF + architecture diagram
 
 ## License
